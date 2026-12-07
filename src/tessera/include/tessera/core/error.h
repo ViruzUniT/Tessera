@@ -3,6 +3,7 @@
 #include <tessera/core/log.h>
 #include <tessera/pch.h>
 
+#include <expected>
 #include <format>
 namespace Tessera {
 enum ErrorCode {
@@ -27,5 +28,25 @@ struct Error {
       Tessera::logDebug(std::format("A potential error has occurred: {}", message));
     return code > 0;
   }
+};
+
+template <typename T>
+struct Result : std::expected<T, Error> {
+  using Base = std::expected<T, Error>;
+
+  // Success: only exactly T (const/ref ignored), no conversions.
+  template <typename U>
+    requires std::same_as<std::remove_cvref_t<U>, T>
+  Result(U&& value) : Base(std::in_place, std::forward<U>(value)) {}
+
+  // Failure: return err;
+  Result(Error err)
+    requires(!std::same_as<T, Error>)
+      : Base(std::unexpect, std::move(err)) {
+    TESSERA_ASSERT_MSG(err, "Error got returned as result but the error is None");
+  }
+
+  // Optional: still accept std::unexpected(err) if you use it anywhere.
+  Result(std::unexpected<Error> e) : Base(std::move(e)) {}
 };
 }  // namespace Tessera

@@ -1,11 +1,11 @@
 #pragma once
 
+#include <tessera/core/utility.h>
+
 #include <cmath>
 #include <cstddef>
 #include <memory>
 #include <vector>
-
-#include "tessera/core/utility.h"
 
 namespace Tessera {
 using f32 = float;

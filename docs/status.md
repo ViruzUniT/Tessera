@@ -27,6 +27,8 @@ M0 is complete (2026-11-17).
 
 ## Decisions
 
+- 2026-12-07: Frames in flight are indexed by a device-level frame counter, not the swapchain's back-buffer index: allocators and fence values belong to the device, which serves several windows (and ImGui viewports).
+- 2026-12-07: Functions that return a value or an error use `Result<T>` (`core/error.h`): `return err;` is the failure path, and a success value must be exactly `T` (no implicit conversions, so `return hr;` into `Result<uint64_t>` doesn't compile).
 - 2026-11-17: Engine renamed **Tessera**; Sandbox keeps its name.
 - 2026-11-17: Scripting language is **Luau**.
 - 2026-11-20: ImGui is part of the library and always compiled in, in every config; apps use it or not, and the editor needs it. No `dev_ui` module, `TESSERA_DEV_UI` define or guards. Replaces the optional `dev_ui` module (DEBUG/STAGING, later opt-in) from 2026-11-17.

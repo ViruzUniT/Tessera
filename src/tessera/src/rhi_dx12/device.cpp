@@ -10,13 +10,12 @@ Error Device::Create(Ref<Device>& device) {
   device = tempDevice;
   return Error{};
 }
-std::expected<Swapchain*, Error> Device::CreateSwapchain(bool fullscreen, Vec2Rounded dimensions,
-  HWND hwnd) {
+Result<Swapchain*> Device::CreateSwapchain(bool fullscreen, Vec2Rounded dimensions, HWND hwnd) {
   Ref<Swapchain> swapchain;
   Error err = Swapchain::Create(swapchain, fullscreen, dimensions, hwnd, fence.get(), getDevice(),
     getFactory(), getCmdQueue());
   if (err)
-    return std::unexpected(err);
+    return err;
   swapchains.push_back(swapchain);
   return swapchain.get();
 }
