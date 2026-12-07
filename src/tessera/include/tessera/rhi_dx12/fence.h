@@ -14,6 +14,8 @@ struct Fence : NonCopyable {
 
   inline ID3D12Fence1* getFence() const noexcept { return fence.get(); }
 
+  Result<uint64_t> Signal();
+  Error Wait(uint64_t value);
   Error SignalAndWait();
 
   Error validate() const noexcept;
@@ -22,7 +24,7 @@ struct Fence : NonCopyable {
  private:
   uint64_t fenceValue = 0;
   DWORD timeBeforeTimeoutMS;
-  HANDLE fenceEvent;
+  HANDLE fenceEvent = nullptr;
   ComScope<ID3D12Fence1> fence;
 
   ID3D12CommandQueue* cmdQueue;

@@ -6,6 +6,7 @@ Fence::Fence(ID3D12Device10* device, ID3D12CommandQueue* cmdQueue, Error& err,
     : timeBeforeTimeoutMS(timeBeforeTimeoutMS), cmdQueue(cmdQueue) {
   if (cmdQueue == nullptr) {
     err = Error{InvalidArgument, "Creating fence Failed. cmdQueue was a nullptr"};
+    return;
   }
   HRESULT hr = device->CreateFence(fenceValue, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
   if (FAILED(hr)) {
@@ -14,11 +15,11 @@ Fence::Fence(ID3D12Device10* device, ID3D12CommandQueue* cmdQueue, Error& err,
   }
 
   fenceEvent = CreateEvent(nullptr, false, false, nullptr);
-  if (fenceEvent == NULL) {
+  if (fenceEvent == NULL)
     err =
       Error{FenceError, std::format("fenceEvent is null, mby this helps: {}", GetLastError())};
-  }
 }
+
 Fence::~Fence() {
   logTrace("Destructing Fence");
   Flush();
@@ -26,24 +27,44 @@ Fence::~Fence() {
     CloseHandle(fenceEvent);
 }
 
-Error Fence::SignalAndWait() {
-  auto err = validate();
+Result<uint64_t> Fence::Signal() {
+  Error err = validate();
   if (err)
     return err;
 
-  HRESULT hr = cmdQueue->Signal(fence.get(), ++fenceValue);
+  HRESULT hr = cmdQueue->Signal(fence.get(), fenceValue + 1);
   if (FAILED(hr))
     return Error{InvalidArgument, std::format("Signaling the Command Queue failed: {}", hr)};
+  fenceValue++;
+  return fenceValue;
+}
 
-  hr = fence->SetEventOnCompletion(fenceValue, fenceEvent);
+Error Fence::Wait(uint64_t value) {
+  Error err = validate();
+  if (err)
+    return err;
+
+  auto val = fence->GetCompletedValue();
+  if (val == UINT64_MAX)
+    return Error{GraphicsError, "Device is invalid, fence cant get completed value"};
+  else if (val >= value)
+    return Error{};
+
+  HRESULT hr = fence->SetEventOnCompletion(value, fenceEvent);
   if (FAILED(hr))
     return Error{FenceError, std::format("Setting the event failed: {}", hr)};
-
   DWORD res = WaitForSingleObject(fenceEvent, timeBeforeTimeoutMS);
   if (res != WAIT_OBJECT_0)
     return Error{FenceTimeout, std::format("Fence timed out: {}", res)};
-
   return Error{};
+}
+
+Error Fence::SignalAndWait() {
+  Result<uint64_t> res = Signal();
+  if (res.has_value()) {
+    return Wait(res.value());
+  }
+  return res.error();
 }
 
 Error Fence::validate() const noexcept {
