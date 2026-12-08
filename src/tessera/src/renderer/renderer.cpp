@@ -20,17 +20,16 @@ Renderer::Renderer(Window& window, Error& err) : dimensions(window.dimensions) {
   if (err) {
     Tessera::logError(std::format("Device could not be created: {}", static_cast<int>(err.code)));
     Tessera::logError(err.message);
-    std::exit(1);
     return;
   }
 
   logTrace("Creating Swapchain");
-  auto res = device->CreateSwapchain(window.fullscreen, window.dimensions, window.hwnd);
+  Result res = device->CreateSwapchain(window.fullscreen, window.dimensions, window.hwnd);
   if (!res) {
+    err = res.error();
     Tessera::logError(
       std::format("Swapchain could not be created: {}", static_cast<int>(err.code)));
     Tessera::logError(err.message);
-    std::exit(1);
     return;
   }
   swapchain = *res;
@@ -41,8 +40,11 @@ Renderer::Renderer(Window& window, Error& err) : dimensions(window.dimensions) {
 
 Renderer::~Renderer() {
   logTrace("Destructing Renderer");
-  if (device != nullptr)
-    device->WaitIdle();
+  if (device != nullptr) {
+    Error err = device->WaitIdle();
+    if (err)
+      logError(err.ToString());
+  }
 }
 
 Error Renderer::BeginFrame() {

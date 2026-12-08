@@ -25,10 +25,14 @@ struct Error {
   ErrorCode code = ErrorCode::None;
   std::string message = {};
   ~Error() {}
-  inline explicit operator bool() const noexcept {
+  explicit inline operator bool() const noexcept {
     if (code == CouldBeAProblem)
       Tessera::logDebug(std::format("A potential error has occurred: {}", message));
     return code > 0;
+  }
+
+  [[nodiscard]] inline std::string ToString() {
+    return std::format("Code {}: {}", static_cast<int>(code), message);
   }
 };
 

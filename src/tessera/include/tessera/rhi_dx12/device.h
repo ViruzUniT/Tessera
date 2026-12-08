@@ -27,7 +27,7 @@ class Device : public NonCopyableNonMovable {
   Error BeginFrame(Swapchain* swapchain);
   Error SignalFrame();
   Error EndFrame(Swapchain* swapchain);
-  inline void WaitIdle() { fence->Flush(); }
+  inline Error WaitIdle() { return fence->Flush(); }
 
   inline void SetPipelineState() {
     cmdList->SetPipelineState(pipelineState);
