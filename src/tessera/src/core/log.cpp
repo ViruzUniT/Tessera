@@ -4,7 +4,6 @@
 #include <iostream>
 
 namespace Tessera {
-namespace {
 
 const char* logLevelName(LogLevel level) {
   switch (level) {
@@ -25,11 +24,9 @@ const char* logLevelName(LogLevel level) {
   return "unknown";
 }
 
-}  // namespace
-
 void log(LogLevel level, std::string_view message) {
   std::ostream& output =
-      (level == LogLevel::Error || level == LogLevel::Fatal) ? std::cerr : std::clog;
+    (level == LogLevel::Error || level == LogLevel::Fatal) ? std::cerr : std::clog;
   output << '[' << logLevelName(level) << "] " << message << '\n';
 }
 

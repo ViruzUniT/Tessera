@@ -11,13 +11,13 @@ Error Device::Create(Ref<Device>& device) {
   return Error{};
 }
 Result<Swapchain*> Device::CreateSwapchain(bool fullscreen, Vec2Rounded dimensions, HWND hwnd) {
-  Ref<Swapchain> swapchain;
+  Scope<Swapchain> swapchain;
   Error err = Swapchain::Create(swapchain, fullscreen, dimensions, hwnd, fence.get(), getDevice(),
     getFactory(), getCmdQueue());
   if (err)
     return err;
-  swapchains.push_back(swapchain);
-  return swapchain.get();
+  swapchains.push_back(std::move(swapchain));
+  return swapchains.back().get();
 }
 
 Device::Device(Error& err) {
@@ -70,21 +70,32 @@ Device::Device(Error& err) {
 Error Device::ExecuteCommandList() {
   ID3D12CommandList* list[] = {cmdList.get()};
   cmdQueue->ExecuteCommandLists(1, list);
-  return fence->SignalAndWait();
+  return Error{};
 }
 
 Error Device::BeginFrame(Swapchain* swapchain) {
   if (swapchain == nullptr)
     return Error{InvalidArgument, "Could not begin frame: swapchain is nullptr"};
+  ID3D12CommandAllocator* cmdAlloc = cmdAllocs[frameIndex].get();
 
   swapchain->setCurrentBuffer();
+
+  fence->Wait(fenceValues[frameIndex]);
   HRESULT hr = cmdAlloc->Reset();
   if (FAILED(hr))
     return Error{Unknown, std::format("Command allocator reset failed: {}", hr)};
 
-  hr = cmdList->Reset(cmdAlloc.get(), pipelineState.get());
-  if (FAILED(hr))
-    return Error{Unknown, std::format("Command list reset failed: {}", hr)};
+  hr = cmdList->Reset(cmdAlloc, pipelineState.get());
+  if (FAILED(hr)) {
+    if (hr == -2005270523) {
+      HRESULT reason = device->GetDeviceRemovedReason();
+      logDebug(std::format("Device removed reason: {:#010X}", static_cast<uint32_t>(reason)));
+    }
+
+    return Error{
+      Unknown, std::format("Command list reset failed: {}", reinterpret_cast<void*>(hr))
+    };
+  }
 
   D3D12_RESOURCE_BARRIER barr = {};
   barr.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -100,6 +111,16 @@ Error Device::BeginFrame(Swapchain* swapchain) {
   cmdList->OMSetRenderTargets(1, swapchain->getCurrentRtvHandlePtr(), false, nullptr);
 
   return Error{};
+}
+
+Error Device::SignalFrame() {
+  auto res = fence->Signal();
+  if (res.has_value()) {
+    fenceValues[frameIndex] = res.value();
+    moveFrameIndex();
+    return Error{};
+  }
+  return res.error();
 }
 
 Error Device::EndFrame(Swapchain* swapchain) {
@@ -173,16 +194,22 @@ Error Device::createFence() {
 }
 
 Error Device::createCommandAllocator() {
-  HRESULT hr =
-    device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&cmdAlloc));
-  if (FAILED(hr)) {
-    return Error{InvalidArgument, std::format("Command Allocator could not be created: {}", hr)};
+  for (size_t i = 0; i < cmdAllocs.size(); i++) {
+    ComScope<ID3D12CommandAllocator>& cmdAlloc = cmdAllocs[i];
+    HRESULT hr =
+      device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&cmdAlloc));
+    if (FAILED(hr)) {
+      return Error{
+        InvalidArgument, std::format("Command Allocator could not be created: {}", hr)
+      };
+    }
+    logDebug(std::format("{}. cmdAlloc ptr: {}", i, reinterpret_cast<void*>(cmdAlloc.get())));
   }
   return Error{};
 }
 
 Error Device::createCommandList() {
-  HRESULT hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAlloc, nullptr,
+  HRESULT hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAllocs[0], nullptr,
     IID_PPV_ARGS(&cmdList));
   if (FAILED(hr))
     return Error{InvalidArgument, std::format("Command list could not be created: {}", hr)};
@@ -342,14 +369,14 @@ Error Device::createUploadAndVertexBuffer() {
   memcpy(uploadBufferAddr, verticies, sizeof(verticies));
   uploadBuffer->Unmap(0, &writtenRange);
 
-  hr = cmdAlloc->Reset();
+  hr = cmdAllocs[0]->Reset();
   if (FAILED(hr)) {
     return Error{
       Unknown, std::format("Resetting the command allocator for the vertex upload failed: {}", hr)
     };
   }
 
-  hr = cmdList->Reset(cmdAlloc, nullptr);
+  hr = cmdList->Reset(cmdAllocs[0], nullptr);
   if (FAILED(hr)) {
     return Error{
       Unknown, std::format("Resetting the command list for the vertex upload failed: {}", hr)
@@ -377,9 +404,9 @@ Error Device::createUploadAndVertexBuffer() {
   ID3D12CommandList* list[] = {cmdList};
   cmdQueue->ExecuteCommandLists(1, list);
 
-  Error err = fence->SignalAndWait();
-  if (err)
-    return err;
+  Result<uint64_t> res = fence->SignalAndWait();
+  if (!res.has_value())
+    return res.error();
 
   vbv.BufferLocation = vertexBuffer->GetGPUVirtualAddress();
   vbv.SizeInBytes = sizeof(verticies);

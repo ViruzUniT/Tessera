@@ -25,7 +25,9 @@ class Device : public NonCopyableNonMovable {
   Error Submit();
   Error ExecuteCommandList();
   Error BeginFrame(Swapchain* swapchain);
+  Error SignalFrame();
   Error EndFrame(Swapchain* swapchain);
+  inline void WaitIdle() { fence->Flush(); }
 
   inline void SetPipelineState() {
     cmdList->SetPipelineState(pipelineState);
@@ -58,6 +60,12 @@ class Device : public NonCopyableNonMovable {
  private:
   Device(Error& err);
 
+  inline void moveFrameIndex() {
+    frameIndex = (frameIndex + 1) % Swapchain::FRAME_COUNT;
+    TESSERA_ASSERT_MSG(frameIndex < Swapchain::FRAME_COUNT,
+      "Frame index got bigger then framecount thats rly bad");
+  }
+
  private:
   // Temp
   constexpr static Vertex verticies[] = {
@@ -66,10 +74,14 @@ class Device : public NonCopyableNonMovable {
   };
 
  private:
+  uint8_t frameIndex = 0;
+  Array<uint64_t, Swapchain::FRAME_COUNT> fenceValues{};
+
+ private:
   ComScope<ID3D12Device10> device;
   ComScope<ID3D12CommandQueue> cmdQueue;
   Scope<Fence> fence;
-  ComScope<ID3D12CommandAllocator> cmdAlloc;
+  Array<ComScope<ID3D12CommandAllocator>, Swapchain::FRAME_COUNT> cmdAllocs;
   ComScope<ID3D12GraphicsCommandList7> cmdList;
   ComScope<IDXGIFactory7> factory;
   ComScope<ID3D12DescriptorHeap> srvDescriptorHeap;
@@ -78,7 +90,7 @@ class Device : public NonCopyableNonMovable {
   ComScope<ID3D12PipelineState> pipelineState;
   D3D12_VERTEX_BUFFER_VIEW vbv;
   Scope<ExampleDescriptorHeapAllocator> srvHeap;
-  List<Ref<Swapchain>> swapchains;
+  List<Scope<Swapchain>> swapchains;
 
  private:
   // Creation of the attributes

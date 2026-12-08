@@ -6,7 +6,7 @@
 
 namespace Tessera {
 struct Swapchain : NonCopyable {
-  static Error Create(Ref<Swapchain>& swapchain, const bool fullscreen,
+  static Error Create(Scope<Swapchain>& swapchain, const bool fullscreen,
     Vec2Rounded windowDimensions, const HWND hwnd, Fence* fence, ID3D12Device10* device,
     IDXGIFactory7* factory, ID3D12CommandQueue* cmdQueue);
   ~Swapchain() {

@@ -39,7 +39,11 @@ Renderer::Renderer(Window& window, Error& err) : dimensions(window.dimensions) {
   imgui = std::make_unique<DearImGui>(device, window.hwnd);
 }
 
-Renderer::~Renderer() { logTrace("Destructing Renderer"); }
+Renderer::~Renderer() {
+  logTrace("Destructing Renderer");
+  if (device != nullptr)
+    device->WaitIdle();
+}
 
 Error Renderer::BeginFrame() {
   Error err = device->BeginFrame(swapchain);
@@ -54,6 +58,7 @@ Error Renderer::BeginFrame() {
 
   return err;
 }
+
 Error Renderer::EndFrame() {
   imgui->Render();
 
@@ -66,6 +71,10 @@ Error Renderer::EndFrame() {
     return err;
 
   err = swapchain->Present();
+  if (err)
+    return err;
+
+  err = device->SignalFrame();
   if (err)
     return err;
   return err;

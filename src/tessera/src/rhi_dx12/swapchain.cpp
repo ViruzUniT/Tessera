@@ -40,11 +40,11 @@ Swapchain::Swapchain(Error& err, const bool fullscreen, Vec2Rounded windowDimens
   return;
 }
 
-Error Swapchain::Create(Ref<Swapchain>& swapchain, const bool fullscreen,
+Error Swapchain::Create(Scope<Swapchain>& swapchain, const bool fullscreen,
   Vec2Rounded windowDimensions, const HWND hwnd, Fence* fence, ID3D12Device10* device,
   IDXGIFactory7* factory, ID3D12CommandQueue* cmdQueue) {
   Error err = Error{};
-  Ref<Swapchain> buf(new Swapchain(err, fullscreen, windowDimensions, hwnd, factory, cmdQueue));
+  Scope<Swapchain> buf(new Swapchain(err, fullscreen, windowDimensions, hwnd, factory, cmdQueue));
   if (err)
     return err;
 
@@ -57,7 +57,7 @@ Error Swapchain::Create(Ref<Swapchain>& swapchain, const bool fullscreen,
     return err;
 
   buf->fence = fence;
-  swapchain = buf;
+  swapchain = std::move(buf);
   return err;
 }
 

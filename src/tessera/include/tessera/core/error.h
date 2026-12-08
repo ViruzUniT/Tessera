@@ -12,6 +12,7 @@ enum ErrorCode {
   Exit,
   Unknown,
   InvalidArgument,
+  InvalidStruct,
   FileNotFound,
   PlatformError,
   GraphicsError,
@@ -23,6 +24,7 @@ enum ErrorCode {
 struct Error {
   ErrorCode code = ErrorCode::None;
   std::string message = {};
+  ~Error() {}
   inline explicit operator bool() const noexcept {
     if (code == CouldBeAProblem)
       Tessera::logDebug(std::format("A potential error has occurred: {}", message));
@@ -43,7 +45,7 @@ struct Result : std::expected<T, Error> {
   Result(Error err)
     requires(!std::same_as<T, Error>)
       : Base(std::unexpect, std::move(err)) {
-    TESSERA_ASSERT_MSG(err, "Error got returned as result but the error is None");
+    TESSERA_ASSERT_MSG(this->error(), "Error got returned as result but the error is None");
   }
 
   // Optional: still accept std::unexpected(err) if you use it anywhere.

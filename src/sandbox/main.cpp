@@ -27,18 +27,25 @@ int main() {
     bool showDemoWindow = false;
     while (!err) {
       err = window.Update();
-      if (err)
+      if (err) {
+        if (err.code != Tessera::Exit)
+          Tessera::logFatal(std::format("{}: {}", static_cast<int>(err.code), err.message));
         break;
+      }
 
       if (window.hasResized) {
         err = renderer->Resize(window.dimensions);
-        if (err)
+        if (err) {
+          Tessera::logFatal(std::format("{}: {}", static_cast<int>(err.code), err.message));
           break;
+        }
         window.hasResized = false;
       }
       err = renderer->BeginFrame();
-      if (err)
+      if (err) {
+        Tessera::logFatal(std::format("{}: {}", static_cast<int>(err.code), err.message));
         break;
+      }
 
       if (showDemoWindow)
         ImGui::ShowDemoWindow();

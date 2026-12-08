@@ -59,12 +59,15 @@ Error Fence::Wait(uint64_t value) {
   return Error{};
 }
 
-Error Fence::SignalAndWait() {
+Result<uint64_t> Fence::SignalAndWait() {
   Result<uint64_t> res = Signal();
   if (res.has_value()) {
-    return Wait(res.value());
+    Error err = Wait(res.value());
+    if (err) {
+      return err;
+    }
   }
-  return res.error();
+  return res;
 }
 
 Error Fence::validate() const noexcept {

@@ -10,10 +10,12 @@ M0 is complete (2026-11-17).
 
 - 2026-11-19: `RHI` split into `Device` (device, queue, fence, command list, SRV heap, triangle) and `Swapchain` (back buffers, own RTV heap, tearing check, one-call resize); the device owns its swapchains.
 - 2026-11-20: `Renderer` owns device, swapchain and ImGui and runs begin/end frame and resize; `Window` only pumps messages and flags resizes; Sandbox drives the loop and draws the ImGui panel.
+- 2026-12-08: Frames in flight: `Device` has one command allocator and fence value per frame slot (device-level counter); `BeginFrame` waits only for the slot being reused; submit order is close → execute → present → signal; `~Renderer` waits for the GPU to go idle.
 
 ### Next steps
 
-1. Frames in flight: one command allocator and fence value per back buffer.
+1. Move content out of the engine: triangle geometry and PSO choice go to Sandbox through the renderer API; the ImGui panel goes to Sandbox.
+2. Remove the unused second `Shader` in `rhi_dx12/shader.h`.
 
 ## Current state
 
@@ -23,7 +25,7 @@ M0 is complete (2026-11-17).
 - Build workflow is premake-only: `premake5 gen|build|run|compdb|clean` (`premake/actions.lua`), DXC bootstrap in `premake/dxc.lua`. `premake5 run` also writes all output to `run.log`.
 - ASan + UBSan instrument both projects in DEBUG and STAGING (Clang/GCC); RELEASE has none.
 - CI builds DEBUG and RELEASE on pull requests.
-- `Renderer` (created by the app) owns `Device`, a borrowed `Swapchain*` and ImGui; Sandbox runs the loop (poll → resize → begin → panel → end); one frame in flight.
+- `Renderer` (created by the app) owns `Device`, a borrowed `Swapchain*` and ImGui; Sandbox runs the loop (poll → resize → begin → panel → end); two frames in flight (CPU/GPU overlap not yet measured).
 
 ## Decisions
 
