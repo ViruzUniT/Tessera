@@ -8,23 +8,23 @@ struct Fence : NonCopyable {
   Fence(ID3D12Device10* device, ID3D12CommandQueue* cmdQueue, Error& err,
     uint32_t timeBeforeTimeoutMS = 20000);
 
+  Fence& operator=(Fence&& other);
   ~Fence();
 
-  inline Error Flush() {
+  [[nodiscard]] inline Error Flush() {
     auto res = SignalAndWait();
     return res ? Error{} : std::move(res).error();
   }
 
   inline ID3D12Fence1* getFence() const noexcept { return fence.get(); }
 
-  Result<uint64_t> Signal();
-  Error Wait(uint64_t value);
-  Result<uint64_t> SignalAndWait();
+  [[nodiscard]] Result<uint64_t> Signal();
+  [[nodiscard]] Error Wait(uint64_t value);
+  [[nodiscard]] Result<uint64_t> SignalAndWait();
 
   inline uint64_t GetCompletedValue() { return fence->GetCompletedValue(); }
 
-  Error validate() const noexcept;
-  Fence& operator=(Fence&& other);
+  [[nodiscard]] Error validate() const noexcept;
 
  private:
   uint64_t fenceValue = 0;

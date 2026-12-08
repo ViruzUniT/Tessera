@@ -6,6 +6,7 @@ workspace("Tessera")
 architecture("x64")
 configurations({ "DEBUG", "STAGING", "RELEASE" })
 location("build")
+multiprocessorcompile("On") -- /MP for Visual Studio projects; gmake builds get -j from `premake5 build`
 
 outputdir = "%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}"
 

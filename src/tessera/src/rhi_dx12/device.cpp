@@ -80,7 +80,9 @@ Error Device::BeginFrame(Swapchain* swapchain) {
 
   swapchain->setCurrentBuffer();
 
-  fence->Wait(fenceValues[frameIndex]);
+  Error err = fence->Wait(fenceValues[frameIndex]);
+  if (err)
+    return err;
   HRESULT hr = cmdAlloc->Reset();
   if (FAILED(hr))
     return Error{Unknown, std::format("Command allocator reset failed: {}", hr)};

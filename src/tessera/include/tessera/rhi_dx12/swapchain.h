@@ -6,18 +6,21 @@
 
 namespace Tessera {
 struct Swapchain : NonCopyable {
-  static Error Create(Scope<Swapchain>& swapchain, const bool fullscreen,
+  [[nodiscard]] static Error Create(Scope<Swapchain>& swapchain, const bool fullscreen,
     Vec2Rounded windowDimensions, const HWND hwnd, Fence* fence, ID3D12Device10* device,
     IDXGIFactory7* factory, ID3D12CommandQueue* cmdQueue);
   ~Swapchain() {
     logTrace("Destructing Swapchain");
-    if (fence != nullptr)
-      fence->Flush();
+    if (fence != nullptr) {
+      Error err = fence->Flush();
+      if (err)
+        logError(err.ToString());
+    }
   }
 
-  Error Present();
-  Error Resize(const uint16_t width, const uint16_t height, ID3D12Device10* device);
-  Error GetBuffers(ID3D12Device* device);
+  [[nodiscard]] Error Present();
+  [[nodiscard]] Error Resize(const uint16_t width, const uint16_t height, ID3D12Device10* device);
+  [[nodiscard]] Error GetBuffers(ID3D12Device* device);
   inline ID3D12DescriptorHeap* getRtvHeap() const { return rtvHeap.get(); }
   inline D3D12_CPU_DESCRIPTOR_HANDLE getCurrentRtvHandle() { return rtvHandles[currentBuffer]; }
   inline D3D12_CPU_DESCRIPTOR_HANDLE* getCurrentRtvHandlePtr() {
@@ -42,7 +45,7 @@ struct Swapchain : NonCopyable {
   uint32_t SWAPCHAIN_FLAGS =
     DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;  // | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
 
-  Error createRtvHeap(ID3D12Device10* device);
+  [[nodiscard]] Error createRtvHeap(ID3D12Device10* device);
 
   ComScope<IDXGISwapChain4> swapchain;
   ComScope<ID3D12DescriptorHeap> rtvHeap;

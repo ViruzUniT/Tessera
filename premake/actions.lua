@@ -92,6 +92,15 @@ local function configArg()
 	return config
 end
 
+-- Parallel compile jobs: NUMBER_OF_PROCESSORS on Windows, nproc elsewhere, 1 if neither is known.
+local function jobCount()
+	local n = tonumber(os.getenv("NUMBER_OF_PROCESSORS") or "")
+	if not n and not WINDOWS then
+		n = tonumber((os.outputof("nproc") or ""):match("%d+") or "")
+	end
+	return math.max(n or 1, 1)
+end
+
 local function build(config)
 	local ok, err = pcall(dxc.ensure)
 	if not ok then
@@ -109,7 +118,7 @@ local function build(config)
 			prefix = 'set "PATH=C:\\mingw64\\bin;%PATH%" && '
 		end
 		local shell = (WINDOWS and make == "make") and " SHELL=cmd.exe" or ""
-		check(prefix .. make .. shell .. " -C build config=" .. config:lower())
+		check(prefix .. make .. shell .. " -j" .. jobCount() .. " -C build config=" .. config:lower())
 		return
 	end
 
@@ -118,7 +127,7 @@ local function build(config)
 		if not onPath("msbuild") then
 			fail("msbuild not found on PATH. Use a Developer PowerShell, or generate gmake files.")
 		end
-		check('msbuild "' .. solution .. '" /p:Configuration=' .. config .. " /p:Platform=x64")
+		check('msbuild "' .. solution .. '" /m /p:Configuration=' .. config .. " /p:Platform=x64")
 		return
 	end
 

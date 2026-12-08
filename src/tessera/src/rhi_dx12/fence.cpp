@@ -22,7 +22,9 @@ Fence::Fence(ID3D12Device10* device, ID3D12CommandQueue* cmdQueue, Error& err,
 
 Fence::~Fence() {
   logTrace("Destructing Fence");
-  Flush();
+  Error err = Flush();
+  if (err)
+    logError(err.ToString());
   if (fenceEvent)
     CloseHandle(fenceEvent);
 }

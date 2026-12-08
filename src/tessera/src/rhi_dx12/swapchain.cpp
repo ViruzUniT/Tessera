@@ -73,14 +73,16 @@ Error Swapchain::Resize(const uint16_t width, const uint16_t height, ID3D12Devic
   if (device == nullptr)
     return Error{InvalidArgument, "Could not resize the swapchain: device is nullptr"};
 
-  fence->Flush();
+  Error err = fence->Flush();
+  if (err)
+    return err;
   ReleaseBuffers();
   HRESULT hr =
     swapchain->ResizeBuffers(FRAME_COUNT, width, height, DXGI_FORMAT_UNKNOWN, SWAPCHAIN_FLAGS);
   if (FAILED(hr)) {
     return Error{Unknown, std::format("SwapChain could not be resized: {}", hr)};
   }
-  Error err = GetBuffers(device);
+  err = GetBuffers(device);
   if (err)
     return err;
 

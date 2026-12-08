@@ -28,6 +28,7 @@ premake5 clean                            # removes build/, bin/, bin-int/, comp
 - `clean` replaces premake's built-in `clean`.
 - make doesn't rebuild when only compiler flags change; after editing flags in a premake file, run `premake5 clean` and `premake5 gen` first.
 - `build` adds `C:\mingw64\bin` to `PATH` if `g++` isn't found and that folder exists, and runs make with `SHELL=cmd.exe` on Windows.
+- Builds are parallel: make gets `-j<cores>` (`NUMBER_OF_PROCESSORS`, or `nproc` off Windows), msbuild gets `/m`, and Visual Studio projects compile with `/MP` (`multiprocessorcompile` in `premake5.lua`). Compiler output can interleave.
 - `vs2022`/`vs2026` builds need `msbuild` on `PATH` (Developer PowerShell).
 - Failures exit non-zero, so CI and hooks can rely on the exit code.
 

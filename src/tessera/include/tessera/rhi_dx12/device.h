@@ -18,16 +18,17 @@ class Device : public NonCopyableNonMovable {
     logTrace("Destructing Device");
     fence.reset();
   }
-  static Error Create(Ref<Device>& device);
-  Result<Swapchain*> CreateSwapchain(bool fullscreen, Vec2Rounded dimensions, HWND hwnd);
+  [[nodiscard]] static Error Create(Ref<Device>& device);
+  [[nodiscard]] Result<Swapchain*> CreateSwapchain(bool fullscreen, Vec2Rounded dimensions,
+    HWND hwnd);
 
  public:
-  Error Submit();
-  Error ExecuteCommandList();
-  Error BeginFrame(Swapchain* swapchain);
-  Error SignalFrame();
-  Error EndFrame(Swapchain* swapchain);
-  inline Error WaitIdle() { return fence->Flush(); }
+  [[nodiscard]] Error Submit();
+  [[nodiscard]] Error ExecuteCommandList();
+  [[nodiscard]] Error BeginFrame(Swapchain* swapchain);
+  [[nodiscard]] Error SignalFrame();
+  [[nodiscard]] Error EndFrame(Swapchain* swapchain);
+  [[nodiscard]] inline Error WaitIdle() { return fence->Flush(); }
 
   inline void SetPipelineState() {
     cmdList->SetPipelineState(pipelineState);
@@ -94,11 +95,11 @@ class Device : public NonCopyableNonMovable {
 
  private:
   // Creation of the attributes
-  Error createCmdQueue();
-  Error createFence();
-  Error createCommandAllocator();
-  Error createCommandList();
-  Error createUploadAndVertexBuffer();
-  Error createSrvHeap();
+  [[nodiscard]] Error createCmdQueue();
+  [[nodiscard]] Error createFence();
+  [[nodiscard]] Error createCommandAllocator();
+  [[nodiscard]] Error createCommandList();
+  [[nodiscard]] Error createUploadAndVertexBuffer();
+  [[nodiscard]] Error createSrvHeap();
 };
 }  // namespace Tessera
