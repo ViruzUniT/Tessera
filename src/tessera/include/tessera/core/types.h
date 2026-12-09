@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -97,6 +98,21 @@ struct ComScope : NonCopyable {
  private:
   T* ptr = nullptr;
 };
+
+template <typename F>
+  requires std::invocable<F&>
+class Defer : NonCopyableNonMovable {
+ public:
+  explicit Defer(F func) : func(std::move(func)) {}
+
+  ~Defer() noexcept { std::invoke(func); }
+
+ private:
+  F func;
+};
+
+template <typename F>
+Defer(F) -> Defer<F>;
 
 // template <typename T>
 // using ComScope = std::unique_ptr<T, ComReleaser>;
