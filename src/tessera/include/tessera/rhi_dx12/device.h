@@ -6,9 +6,21 @@
 #include <tessera/rhi_dx12/fence.h>
 #include <tessera/rhi_dx12/swapchain.h>
 
+#include <span>
+
 #include "tessera/rhi_dx12/descriptorAllocator.h"
 
 namespace Tessera {
+using DefaultBufferHandle = uint32_t;
+struct DefaultBuffer : NonCopyable {
+  DefaultBuffer() = default;
+  ComScope<ID3D12Resource2> vertexBuffer;
+  D3D12_VERTEX_BUFFER_VIEW vbv;
+  size_t vertexCount = 0;
+};
+static_assert(std::is_move_constructible_v<DefaultBuffer>);
+static_assert(std::is_nothrow_move_constructible_v<DefaultBuffer>);
+
 class Device : public NonCopyableNonMovable {
  public:
   Device() = delete;
@@ -24,27 +36,22 @@ class Device : public NonCopyableNonMovable {
 
  public:
   [[nodiscard]] Error Submit();
-  [[nodiscard]] Error ExecuteCommandList();
+  [[nodiscard]] Error ExecuteCommandList(ID3D12CommandList* cmdList);
   [[nodiscard]] Error BeginFrame(Swapchain* swapchain);
   [[nodiscard]] Error SignalFrame();
   [[nodiscard]] Error EndFrame(Swapchain* swapchain);
   [[nodiscard]] inline Error WaitIdle() { return fence->Flush(); }
+  [[nodiscard]] Result<DefaultBufferHandle> CreateVertexBuffer(std::span<const Vertex> data);
+  [[nodiscard]] Error CreatePipeline();
 
   inline void SetPipelineState() {
     cmdList->SetPipelineState(pipelineState);
     cmdList->SetGraphicsRootSignature(rootSignature);
   }
-  inline void ConfigureInputAssembler() {
-    cmdList->IASetVertexBuffers(0, 1, &vbv);
-    cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  }
-  void ConfigureRasterizer(Vec2Rounded windowDimensions);
-  // currently not working cuz of blend settings
-  inline void ConfigureOutputMerger() {
-    f32 bf[] = {0.1f, 0.1f, 0.1f, 0.1f};
-    cmdList->OMSetBlendFactor(bf);
-  }
-
+  // inline void ConfigureInputAssembler() {
+  //   cmdList->IASetVertexBuffers(0, 1, &vbv);
+  //   cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  // }
   void Draw(Vec2Rounded windowDimensions);
 
  public:
@@ -68,13 +75,6 @@ class Device : public NonCopyableNonMovable {
   }
 
  private:
-  // Temp
-  constexpr static Vertex verticies[] = {
-    // T1
-    {-1.f, -1.f}, {0.f, 1.f}, {1.f, -1.f}
-  };
-
- private:
   uint8_t frameIndex = 0;
   Array<uint64_t, Swapchain::FRAME_COUNT> fenceValues{};
 
@@ -86,10 +86,11 @@ class Device : public NonCopyableNonMovable {
   ComScope<ID3D12GraphicsCommandList7> cmdList;
   ComScope<IDXGIFactory7> factory;
   ComScope<ID3D12DescriptorHeap> srvDescriptorHeap;
-  ComScope<ID3D12Resource2> uploadBuffer, vertexBuffer;
+  ComScope<ID3D12CommandAllocator> uploadAlloc;
+  ComScope<ID3D12GraphicsCommandList7> uploadList;
   ComScope<ID3D12RootSignature> rootSignature;
   ComScope<ID3D12PipelineState> pipelineState;
-  D3D12_VERTEX_BUFFER_VIEW vbv;
+  List<DefaultBuffer> defaultBuffers{};
   Scope<ExampleDescriptorHeapAllocator> srvHeap;
   List<Scope<Swapchain>> swapchains;
 
@@ -99,7 +100,9 @@ class Device : public NonCopyableNonMovable {
   [[nodiscard]] Error createFence();
   [[nodiscard]] Error createCommandAllocator();
   [[nodiscard]] Error createCommandList();
-  [[nodiscard]] Error createUploadAndVertexBuffer();
+  [[nodiscard]] Result<ComScope<ID3D12Resource2>> createUploadBuffer(size_t bufSize);
+  [[nodiscard]] Result<DefaultBuffer> createVertexBuffer(uint32_t bufSize,
+    uint32_t singleItemSize);
   [[nodiscard]] Error createSrvHeap();
 };
 }  // namespace Tessera

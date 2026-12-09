@@ -3,6 +3,11 @@
 #include <tessera/platform/window.h>
 #include <tessera/renderer/renderer.h>
 
+constexpr static Tessera::Vertex verticies[] = {
+  // T1
+  {-1.f, -1.f}, {0.f, 1.f}, {1.f, -1.f}
+};
+
 int main() {
   DXDebugLayer::Get().Init();
   Tessera::logInfo("Sandbox starting.");

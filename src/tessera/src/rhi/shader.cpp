@@ -12,8 +12,9 @@ Shader::Shader(std::string_view name) {
 
   logDebug(std::format("Current shader dir: {}", shaderDir.string()));
 
-  std::ifstream shaderIn(shaderDir / name, std::ios::binary);
-  logDebug(std::format("opening file: {}", (shaderDir / name).string()));
+  std::ifstream shaderIn(shaderDir / std::format("{}{}", name, ".dxil"), std::ios::binary);
+  logDebug(
+    std::format("opening file: {}", (shaderDir / std::format("{}{}", name, ".dxil")).string()));
   if (shaderIn.is_open()) {
     shaderIn.seekg(0, std::ios::end);
     size = shaderIn.tellg();

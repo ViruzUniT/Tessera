@@ -58,206 +58,89 @@ Device::Device(Error& err) {
     return;
   }
 
-  logTrace("Creating Upload and Vertex Buffers");
-  err = createUploadAndVertexBuffer();
-  if (err)
-    return;
-  // Mby need to add wait for buffers but i think i did that
-
   logTrace("Creating srv heap");
   err = createSrvHeap();
 }
-Error Device::ExecuteCommandList() {
-  ID3D12CommandList* list[] = {cmdList.get()};
-  cmdQueue->ExecuteCommandLists(1, list);
-  return Error{};
-}
 
-Error Device::BeginFrame(Swapchain* swapchain) {
-  if (swapchain == nullptr)
-    return Error{InvalidArgument, "Could not begin frame: swapchain is nullptr"};
-  ID3D12CommandAllocator* cmdAlloc = cmdAllocs[frameIndex].get();
+Result<DefaultBufferHandle> Device::CreateVertexBuffer(std::span<const Vertex> data) {
+  if (data.size_bytes() > std::numeric_limits<uint32_t>::max())
+    return Error{InvalidArgument, "The data is to big for a uint32"};
 
-  swapchain->setCurrentBuffer();
+  Result defaultBuffer = createVertexBuffer(data.size_bytes(), sizeof(Vertex));
+  if (!defaultBuffer.has_value())
+    return defaultBuffer.error();
+  Result uploadBuffer = createUploadBuffer(data.size_bytes());
+  if (!uploadBuffer.has_value())
+    return uploadBuffer.error();
 
-  Error err = fence->Wait(fenceValues[frameIndex]);
-  if (err)
-    return err;
-  HRESULT hr = cmdAlloc->Reset();
+  // Map the Upload Buf
+  void* uploadBufferAddr;
+  D3D12_RANGE readRange{0, 0};
+  HRESULT hr = uploadBuffer.value()->Map(0, &readRange, &uploadBufferAddr);
   if (FAILED(hr))
-    return Error{Unknown, std::format("Command allocator reset failed: {}", hr)};
+    return Error{InvalidArgument, std::format("Mapping the upload buffer failed: {}", hr)};
 
-  hr = cmdList->Reset(cmdAlloc, pipelineState.get());
-  if (FAILED(hr)) {
-    if (hr == -2005270523) {
-      HRESULT reason = device->GetDeviceRemovedReason();
-      logDebug(std::format("Device removed reason: {:#010X}", static_cast<uint32_t>(reason)));
-    }
+  D3D12_RANGE writtenRange{0, data.size_bytes()};
+  memcpy(uploadBufferAddr, data.data(), data.size_bytes());
+  uploadBuffer.value()->Unmap(0, &writtenRange);
 
+  // Reset Upload List and Upload Alloc
+  hr = uploadAlloc->Reset();
+  if (FAILED(hr))
     return Error{
-      Unknown, std::format("Command list reset failed: {}", reinterpret_cast<void*>(hr))
+      Unknown, std::format("Resetting the command allocator for the vertex upload failed: {}", hr)
     };
+  hr = uploadList->Reset(uploadAlloc, nullptr);
+  if (FAILED(hr))
+    return Error{
+      Unknown, std::format("Resetting the command list for the vertex upload failed: {}", hr)
+    };
+
+  // Record the copy
+  uploadList->CopyBufferRegion(defaultBuffer.value().vertexBuffer.get(), 0, uploadBuffer.value(),
+    0, data.size_bytes());
+
+  // Set the resource barrier (or smth like that)
+  D3D12_RESOURCE_BARRIER vertexBufferBarrier{
+    .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+    .Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE,
+    .Transition{
+      .pResource = defaultBuffer.value().vertexBuffer.get(),
+      .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+      .StateBefore = D3D12_RESOURCE_STATE_COPY_DEST,
+      .StateAfter = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+    },
+  };
+  uploadList->ResourceBarrier(1, &vertexBufferBarrier);
+
+  // Close the List
+  hr = uploadList->Close();
+  if (FAILED(hr)) {
+    return Error{Unknown, std::format("Closing the vertex upload command list failed: {}", hr)};
   }
 
-  D3D12_RESOURCE_BARRIER barr = {};
-  barr.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-  barr.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-  barr.Transition.pResource = swapchain->getCurrentBuffer();
-  barr.Transition.Subresource = 0;
-  barr.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-  barr.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-
-  cmdList->ResourceBarrier(1, &barr);
-  auto currentRtvHandle = swapchain->getCurrentRtvHandle();
-  cmdList->ClearRenderTargetView(currentRtvHandle, (f32[4]){.4f, .4f, .8f, 1.f}, 0, nullptr);
-  cmdList->OMSetRenderTargets(1, swapchain->getCurrentRtvHandlePtr(), false, nullptr);
-
-  return Error{};
-}
-
-Error Device::SignalFrame() {
-  auto res = fence->Signal();
-  if (res.has_value()) {
-    fenceValues[frameIndex] = res.value();
-    moveFrameIndex();
-    return Error{};
-  }
-  return res.error();
-}
-
-Error Device::EndFrame(Swapchain* swapchain) {
-  D3D12_RESOURCE_BARRIER barr = {};
-  barr.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-  barr.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-  barr.Transition.pResource = swapchain->getCurrentBuffer();
-  barr.Transition.Subresource = 0;
-  barr.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-  barr.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-
-  cmdList->ResourceBarrier(1, &barr);
-
-  HRESULT hr = cmdList->Close();
-  if (FAILED(hr))
-    return Error{Unknown, std::format("Command list close failed: {}", hr)};
-
-  return Error{};
-}
-
-Error Device::Submit() {
-  Error err;
-  err = ExecuteCommandList();
-  return err;
-}
-
-void Device::ConfigureRasterizer(const Vec2Rounded windowDimensions) {
-  D3D12_VIEWPORT vp;
-  vp.TopLeftX = vp.TopLeftY = 0;
-  vp.Width = windowDimensions.x;
-  vp.Height = windowDimensions.y;
-  vp.MinDepth = 0.f;
-  vp.MaxDepth = 1.f;
-  cmdList->RSSetViewports(1, &vp);
-
-  RECT scRect;
-  scRect.left = scRect.top = 0;
-  scRect.right = windowDimensions.x;
-  scRect.bottom = windowDimensions.y;
-  cmdList->RSSetScissorRects(1, &scRect);
-}
-
-void Device::Draw(const Vec2Rounded windowDimensions) {
-  SetPipelineState();
-  ConfigureInputAssembler();
-  ConfigureRasterizer(windowDimensions);
-  ConfigureOutputMerger();
-  cmdList->DrawInstanced(_countof(verticies), 1, 0, 0);
-}
-
-Error Device::createCmdQueue() {
-  D3D12_COMMAND_QUEUE_DESC cmdQueDesc = {};
-  cmdQueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-  cmdQueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
-  cmdQueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-  cmdQueDesc.NodeMask = 0;
-  HRESULT hr = device->CreateCommandQueue(&cmdQueDesc, IID_PPV_ARGS(&cmdQueue));
-  if (FAILED(hr))
-    return Error{InvalidArgument, std::format("cmdQueue could not be created: {}", hr)};
-  return Error{};
-}
-Error Device::createFence() {
-  Error err;
-  fence = std::make_unique<Fence>(device.get(), cmdQueue, err);
+  // Exec
+  Error err = ExecuteCommandList(uploadList);
   if (err)
     return err;
-  err = fence->validate();
-  if (err)
-    return err;
-  return Error{};
+
+  Result res = fence->SignalAndWait();
+  if (!res)
+    return res.error();
+
+  defaultBuffers.push_back(std::move(defaultBuffer.value()));
+  return static_cast<DefaultBufferHandle>(defaultBuffers.size() - 1);
 }
 
-Error Device::createCommandAllocator() {
-  for (size_t i = 0; i < cmdAllocs.size(); i++) {
-    ComScope<ID3D12CommandAllocator>& cmdAlloc = cmdAllocs[i];
-    HRESULT hr =
-      device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&cmdAlloc));
-    if (FAILED(hr)) {
-      return Error{
-        InvalidArgument, std::format("Command Allocator could not be created: {}", hr)
-      };
-    }
-    logDebug(std::format("{}. cmdAlloc ptr: {}", i, reinterpret_cast<void*>(cmdAlloc.get())));
-  }
-  return Error{};
-}
-
-Error Device::createCommandList() {
-  HRESULT hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAllocs[0], nullptr,
-    IID_PPV_ARGS(&cmdList));
-  if (FAILED(hr))
-    return Error{InvalidArgument, std::format("Command list could not be created: {}", hr)};
-  hr = cmdList->Close();
-  if (FAILED(hr))
-    return Error{Unknown, std::format("Command list couldn't be closed: {}", hr)};
-  return Error{};
-}
-
-Error Device::createUploadAndVertexBuffer() {
-  D3D12_HEAP_PROPERTIES hpDefault{
-    .Type = D3D12_HEAP_TYPE_DEFAULT,
-    .CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
-    .MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN,
-    .CreationNodeMask = 0,
-    .VisibleNodeMask = 0
-  };
-  D3D12_HEAP_PROPERTIES hpUpload{
-    .Type = D3D12_HEAP_TYPE_UPLOAD,
-    .CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
-    .MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN,
-    .CreationNodeMask = 0,
-    .VisibleNodeMask = 0
-  };
-
-  D3D12_RESOURCE_DESC rd{
-    .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
-    .Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
-    .Width = 1024,
-    .Height = 1,
-    .DepthOrArraySize = 1,
-    .MipLevels = 1,
-    .Format = DXGI_FORMAT_UNKNOWN,
-    .SampleDesc = {.Count = 1, .Quality = 0},
-    .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-    .Flags = D3D12_RESOURCE_FLAG_NONE
-  };
-
+Error Device::CreatePipeline() {
   D3D12_INPUT_ELEMENT_DESC vertexLayout[] = {
     {"Position", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
       0},
   };
 
-  Shader rootSignatureShader("rootSignature.dxil");
-  Shader vertexShader("vertex.dxil");
-  Shader pixelShader("pixel.dxil");
+  Shader rootSignatureShader("rootSignature");
+  Shader vertexShader("vertex");
+  Shader pixelShader("pixel");
 
   HRESULT hr = device->CreateRootSignature(0, rootSignatureShader.GetBuffer(),
     rootSignatureShader.GetSize(), IID_PPV_ARGS(&rootSignature));
@@ -351,70 +234,253 @@ Error Device::createUploadAndVertexBuffer() {
     return Error{
       InvalidArgument, std::format("Creating the graphics pipelineState failed: {}", hr)
     };
+  return Error{};
+}
 
-  hr = device->CreateCommittedResource(&hpUpload, D3D12_HEAP_FLAG_NONE, &rd,
+Error Device::ExecuteCommandList(ID3D12CommandList* cmdList) {
+  ID3D12CommandList* list[] = {cmdList};
+  cmdQueue->ExecuteCommandLists(1, list);
+  return Error{};
+}
+
+Error Device::BeginFrame(Swapchain* swapchain) {
+  if (swapchain == nullptr)
+    return Error{InvalidArgument, "Could not begin frame: swapchain is nullptr"};
+  ID3D12CommandAllocator* cmdAlloc = cmdAllocs[frameIndex].get();
+
+  swapchain->setCurrentBuffer();
+
+  Error err = fence->Wait(fenceValues[frameIndex]);
+  if (err)
+    return err;
+  HRESULT hr = cmdAlloc->Reset();
+  if (FAILED(hr))
+    return Error{Unknown, std::format("Command allocator reset failed: {}", hr)};
+
+  hr = cmdList->Reset(cmdAlloc, pipelineState.get());
+  if (FAILED(hr)) {
+    if (hr == -2005270523) {
+      HRESULT reason = device->GetDeviceRemovedReason();
+      logDebug(std::format("Device removed reason: {:#010X}", static_cast<uint32_t>(reason)));
+    }
+
+    return Error{
+      Unknown, std::format("Command list reset failed: {}", reinterpret_cast<void*>(hr))
+    };
+  }
+
+  D3D12_RESOURCE_BARRIER barr = {};
+  barr.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  barr.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+  barr.Transition.pResource = swapchain->getCurrentBuffer();
+  barr.Transition.Subresource = 0;
+  barr.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+  barr.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+
+  cmdList->ResourceBarrier(1, &barr);
+  auto currentRtvHandle = swapchain->getCurrentRtvHandle();
+  cmdList->ClearRenderTargetView(currentRtvHandle, (f32[4]){.4f, .4f, .8f, 1.f}, 0, nullptr);
+  cmdList->OMSetRenderTargets(1, swapchain->getCurrentRtvHandlePtr(), false, nullptr);
+
+  return Error{};
+}
+
+Error Device::SignalFrame() {
+  auto res = fence->Signal();
+  if (res.has_value()) {
+    fenceValues[frameIndex] = res.value();
+    moveFrameIndex();
+    return Error{};
+  }
+  return res.error();
+}
+
+Error Device::EndFrame(Swapchain* swapchain) {
+  D3D12_RESOURCE_BARRIER barr = {};
+  barr.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  barr.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+  barr.Transition.pResource = swapchain->getCurrentBuffer();
+  barr.Transition.Subresource = 0;
+  barr.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+  barr.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+
+  cmdList->ResourceBarrier(1, &barr);
+
+  HRESULT hr = cmdList->Close();
+  if (FAILED(hr))
+    return Error{Unknown, std::format("Command list close failed: {}", hr)};
+
+  return Error{};
+}
+
+Error Device::Submit() {
+  Error err;
+  err = ExecuteCommandList(cmdList);
+  return err;
+}
+
+void Device::ConfigureRasterizer(const Vec2Rounded windowDimensions) {
+  D3D12_VIEWPORT vp;
+  vp.TopLeftX = vp.TopLeftY = 0;
+  vp.Width = windowDimensions.x;
+  vp.Height = windowDimensions.y;
+  vp.MinDepth = 0.f;
+  vp.MaxDepth = 1.f;
+  cmdList->RSSetViewports(1, &vp);
+
+  RECT scRect;
+  scRect.left = scRect.top = 0;
+  scRect.right = windowDimensions.x;
+  scRect.bottom = windowDimensions.y;
+  cmdList->RSSetScissorRects(1, &scRect);
+}
+
+void Device::Draw(const Vec2Rounded windowDimensions) {
+  SetPipelineState();
+  ConfigureInputAssembler();
+  ConfigureRasterizer(windowDimensions);
+  ConfigureOutputMerger();
+  cmdList->DrawInstanced(_countof(verticies), 1, 0, 0);
+}
+
+Error Device::createCmdQueue() {
+  D3D12_COMMAND_QUEUE_DESC cmdQueDesc = {};
+  cmdQueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  cmdQueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
+  cmdQueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
+  cmdQueDesc.NodeMask = 0;
+  HRESULT hr = device->CreateCommandQueue(&cmdQueDesc, IID_PPV_ARGS(&cmdQueue));
+  if (FAILED(hr))
+    return Error{InvalidArgument, std::format("cmdQueue could not be created: {}", hr)};
+  return Error{};
+}
+Error Device::createFence() {
+  Error err;
+  fence = std::make_unique<Fence>(device.get(), cmdQueue, err);
+  if (err)
+    return err;
+  err = fence->validate();
+  if (err)
+    return err;
+  return Error{};
+}
+
+Error Device::createCommandAllocator() {
+  auto createCmdAlloc = [](ID3D12Device10* device, ComScope<ID3D12CommandAllocator>& cmdAlloc) {
+    HRESULT hr =
+      device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&cmdAlloc));
+    if (FAILED(hr)) {
+      return Error{
+        InvalidArgument, std::format("Command Allocator could not be created: {}", hr)
+      };
+    }
+    return Error{};
+  };
+
+  for (size_t i = 0; i < cmdAllocs.size(); i++) {
+    if (Error err = createCmdAlloc(device.get(), cmdAllocs[i]); err)
+      return err;
+  }
+  Error err = createCmdAlloc(device.get(), uploadAlloc);
+
+  return err;
+}
+
+Error Device::createCommandList() {
+  auto createCmdList = [](ID3D12Device10* device, ID3D12CommandAllocator* cmdAlloc,
+                         ComScope<ID3D12GraphicsCommandList7>& cmdList) {
+    HRESULT hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAlloc, nullptr,
+      IID_PPV_ARGS(&cmdList));
+    if (FAILED(hr))
+      return Error{InvalidArgument, std::format("Command list could not be created: {}", hr)};
+    hr = cmdList->Close();
+    if (FAILED(hr))
+      return Error{Unknown, std::format("Command list couldn't be closed: {}", hr)};
+    return Error{};
+  };
+
+  Error err = createCmdList(device.get(), cmdAllocs[0], cmdList);
+  if (err)
+    return err;
+
+  err = createCmdList(device.get(), uploadAlloc, uploadList);
+  return err;
+}
+
+Result<ComScope<ID3D12Resource2>> Device::createUploadBuffer(size_t bufSize) {
+  ComScope<ID3D12Resource2> uploadBuffer;
+  D3D12_HEAP_PROPERTIES hpUpload{
+    .Type = D3D12_HEAP_TYPE_UPLOAD,
+    .CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+    .MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN,
+    .CreationNodeMask = 0,
+    .VisibleNodeMask = 0
+  };
+  D3D12_RESOURCE_DESC rd{
+    .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+    .Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+    .Width = bufSize,
+    .Height = 1,
+    .DepthOrArraySize = 1,
+    .MipLevels = 1,
+    .Format = DXGI_FORMAT_UNKNOWN,
+    .SampleDesc = {.Count = 1, .Quality = 0},
+    .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+    .Flags = D3D12_RESOURCE_FLAG_NONE
+  };
+  HRESULT hr = device->CreateCommittedResource(&hpUpload, D3D12_HEAP_FLAG_NONE, &rd,
     D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&uploadBuffer));
   if (FAILED(hr))
     return Error{InvalidArgument, std::format("Creating an upload resource failed: {}", hr)};
-  hr = device->CreateCommittedResource(&hpDefault, D3D12_HEAP_FLAG_NONE, &rd,
-    D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&vertexBuffer));
+  return std::move(uploadBuffer);
+}
+
+Result<DefaultBuffer> Device::createVertexBuffer(uint32_t bufSize, uint32_t singleItemSize) {
+  if (singleItemSize == 0 || bufSize == 0 || bufSize < singleItemSize) {
+    return Error{
+      InvalidArgument,
+      std::format("Vertex buffer could not be created. Check that bufSize and singleItemSize are "
+                  "not 0 and that bufSize is bigger or equal singleItemSize: "
+                  "bufSize ({}), singleItemSize({})",
+        bufSize, singleItemSize)
+    };
+  }
+  // Buf config
+  D3D12_HEAP_PROPERTIES hpDefault{
+    .Type = D3D12_HEAP_TYPE_DEFAULT,
+    .CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+    .MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN,
+    .CreationNodeMask = 0,
+    .VisibleNodeMask = 0
+  };
+
+  D3D12_RESOURCE_DESC rd{
+    .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+    .Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+    .Width = bufSize,
+    .Height = 1,
+    .DepthOrArraySize = 1,
+    .MipLevels = 1,
+    .Format = DXGI_FORMAT_UNKNOWN,
+    .SampleDesc = {.Count = 1, .Quality = 0},
+    .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+    .Flags = D3D12_RESOURCE_FLAG_NONE
+  };
+
+  auto buf = DefaultBuffer{};
+
+  // Create Bufs
+  HRESULT hr = device->CreateCommittedResource(&hpDefault, D3D12_HEAP_FLAG_NONE, &rd,
+    D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buf.vertexBuffer));
   if (FAILED(hr))
     return Error{InvalidArgument, std::format("Creating a default resource failed: {}", hr)};
 
-  void* uploadBufferAddr;
-  D3D12_RANGE readRange{0, 0};
-  hr = uploadBuffer->Map(0, &readRange, &uploadBufferAddr);
-  if (FAILED(hr))
-    return Error{InvalidArgument, std::format("Mapping the upload buffer failed: {}", hr)};
+  buf.vbv.BufferLocation = buf.vertexBuffer->GetGPUVirtualAddress();
+  buf.vbv.SizeInBytes = bufSize;
+  buf.vbv.StrideInBytes = singleItemSize;
+  buf.vertexCount = bufSize / singleItemSize;
 
-  D3D12_RANGE writtenRange{0, sizeof(verticies)};
-  memcpy(uploadBufferAddr, verticies, sizeof(verticies));
-  uploadBuffer->Unmap(0, &writtenRange);
-
-  hr = cmdAllocs[0]->Reset();
-  if (FAILED(hr)) {
-    return Error{
-      Unknown, std::format("Resetting the command allocator for the vertex upload failed: {}", hr)
-    };
-  }
-
-  hr = cmdList->Reset(cmdAllocs[0], nullptr);
-  if (FAILED(hr)) {
-    return Error{
-      Unknown, std::format("Resetting the command list for the vertex upload failed: {}", hr)
-    };
-  }
-
-  cmdList->CopyBufferRegion(vertexBuffer, 0, uploadBuffer, 0, sizeof(verticies));
-
-  D3D12_RESOURCE_BARRIER vertexBufferBarrier{};
-  vertexBufferBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-  vertexBufferBarrier.Transition.pResource = vertexBuffer;
-  vertexBufferBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-  vertexBufferBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-  vertexBufferBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
-  cmdList->ResourceBarrier(1, &vertexBufferBarrier);
-
-  hr = cmdList->Close();
-  if (FAILED(hr)) {
-    return Error{Unknown, std::format("Closing the vertex upload command list failed: {}", hr)};
-  }
-
-  logDebug(std::format("Vertex Buffer: {}\nUpload Buffer: {}",
-    static_cast<void*>(vertexBuffer.get()), static_cast<void*>(uploadBuffer.get())));
-
-  ID3D12CommandList* list[] = {cmdList};
-  cmdQueue->ExecuteCommandLists(1, list);
-
-  Result<uint64_t> res = fence->SignalAndWait();
-  if (!res.has_value())
-    return res.error();
-
-  vbv.BufferLocation = vertexBuffer->GetGPUVirtualAddress();
-  vbv.SizeInBytes = sizeof(verticies);
-  vbv.StrideInBytes = sizeof(Vertex);
-
-  return Error{};
+  return std::move(buf);
 }
 
 Error Device::createSrvHeap() {
